@@ -51,11 +51,11 @@ html,body{height:100%;background:#0a0a18;font-family:'Segoe UI',sans-serif;overf
 #sc{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:10;}
 
 /* ── ROSTER TABS ── */
-#roster{background:#04040e;border-top:1px solid #0e0e28;flex-shrink:0;}
+#roster{background:#04040e;border-top:1px solid #0e0e28;border-bottom:1px solid #0e0e28;flex-shrink:0;}
 .rtabs{display:flex;border-bottom:1px solid #0e0e28;}
-.rtab{flex:1;padding:7px 4px;text-align:center;font-size:9px;color:#2a2a5a;cursor:pointer;border-bottom:2px solid transparent;transition:all .2s;white-space:nowrap;}
+.rtab{flex:1;padding:6px 4px;text-align:center;font-size:9px;color:#2a2a5a;cursor:pointer;border-bottom:2px solid transparent;transition:all .2s;white-space:nowrap;}
 .rtab.on{color:#a78bfa;border-bottom-color:#7c3aed;}
-.rbody{display:none;padding:8px 14px 10px;max-height:110px;overflow-y:auto;}
+.rbody{display:none;padding:6px 14px 8px;max-height:90px;overflow-y:auto;}
 .rbody.on{display:block;}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;}
 .chip{background:#0a0a1e;border:0.5px solid #1a1a3a;border-radius:16px;padding:3px 10px;cursor:pointer;transition:all .15s;}
@@ -94,6 +94,18 @@ html,body{height:100%;background:#0a0a18;font-family:'Segoe UI',sans-serif;overf
         <button id="cmd-send" onclick="submitCmd()">▶ SEND</button>
       </div>
     </div>
+    <div id="roster">
+      <div class="rtabs">
+        <div class="rtab on" onclick="switchTab('board')">🧪 Board</div>
+        <div class="rtab" onclick="switchTab('ff')">🏈 FF Design</div>
+        <div class="rtab" onclick="switchTab('cards')">🃏 Card Studio</div>
+        <div class="rtab" onclick="switchTab('news')">📰 Newsletter</div>
+      </div>
+      <div class="rbody on" id="tab-board"></div>
+      <div class="rbody" id="tab-ff"></div>
+      <div class="rbody" id="tab-cards"></div>
+      <div class="rbody" id="tab-news"></div>
+    </div>
     <div id="flow-bar">
       <div class="fs" id="fs0">👑 Owner</div><div class="fa" id="fa0">→</div>
       <div class="fs" id="fs1">🧪 Board</div><div class="fa" id="fa1">→</div>
@@ -111,21 +123,6 @@ html,body{height:100%;background:#0a0a18;font-family:'Segoe UI',sans-serif;overf
   <div id="building-zone">
     <canvas id="c"></canvas>
     <canvas id="sc"></canvas>
-  </div>
-
-  <div id="bottom-zone">
-    <div id="roster">
-      <div class="rtabs">
-        <div class="rtab on" onclick="switchTab('board')">🧪 Board</div>
-        <div class="rtab" onclick="switchTab('ff')">🏈 FF Design</div>
-        <div class="rtab" onclick="switchTab('cards')">🃏 Card Studio</div>
-        <div class="rtab" onclick="switchTab('news')">📰 Newsletter</div>
-      </div>
-      <div class="rbody on" id="tab-board"></div>
-      <div class="rbody" id="tab-ff"></div>
-      <div class="rbody" id="tab-cards"></div>
-      <div class="rbody" id="tab-news"></div>
-    </div>
   </div>
 </div>
 
@@ -163,19 +160,60 @@ async function callProxy(service, payload){
   return res.json();
 }
 
-// ── Fetch live NFL news from multiple free RSS sources ──
+// ── Fetch live NFL data from ESPN free public API (no key needed) ──
 async function fetchLiveNFLNews(){
-  // Fetch through Cloudflare Worker to avoid CORS
   try {
-    const data = await callProxy('nfl-news', {});
-    if(data.success && data.items && data.items.length > 0){
-      const headlines = data.items.map(item =>
-        `- ${item.title}: ${(item.description||'').replace(/<[^>]*>/g,'').slice(0,100)}`
-      ).join('\n');
-      console.log('✅ Live NFL news loaded:', data.items.length, 'stories');
-      return headlines;
+    // ESPN public news API - no auth required
+    const [newsRes, injuryRes] = await Promise.allSettled([
+      fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=20'),
+      fetch('https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/injuries?limit=20&lang=en&region=us')
+    ]);
+
+    let headlines = [];
+
+    // Process news
+    if(newsRes.status === 'fulfilled' && newsRes.value.ok){
+      const newsData = await newsRes.value.json();
+      if(newsData.articles){
+        const newsItems = newsData.articles.slice(0,10).map(a =>
+          `NEWS: ${a.headline}${a.description ? ' — ' + a.description.slice(0,80) : ''}`
+        );
+        headlines.push(...newsItems);
+      }
     }
-  } catch(e){ console.warn('Live news failed:', e.message); }
+
+    // Process injuries
+    if(injuryRes.status === 'fulfilled' && injuryRes.value.ok){
+      const injData = await injuryRes.value.json();
+      if(injData.items && injData.items.length > 0){
+        const injItems = injData.items.slice(0,8).map(i =>
+          `INJURY: ${i.athlete?.displayName || 'Player'} (${i.team?.displayName || ''}) — ${i.status || 'questionable'}`
+        );
+        headlines.push(...injItems);
+      }
+    }
+
+    if(headlines.length > 0){
+      console.log('✅ ESPN live data loaded:', headlines.length, 'items');
+      return headlines.join('\n');
+    }
+  } catch(e){ console.warn('ESPN API failed:', e.message); }
+
+  // Fallback: try ESPN scoreboard for current week context
+  try {
+    const scoreRes = await fetch('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard');
+    if(scoreRes.ok){
+      const scoreData = await scoreRes.json();
+      if(scoreData.events && scoreData.events.length > 0){
+        const games = scoreData.events.slice(0,6).map(e =>
+          `GAME: ${e.name} — ${e.status?.type?.description || 'scheduled'}`
+        );
+        console.log('✅ ESPN scoreboard loaded');
+        return games.join('\n');
+      }
+    }
+  } catch(e2){ console.warn('ESPN scoreboard failed:', e2.message); }
+
   return null;
 }
 async function callClaude(system, userMsg, maxTokens=1200){
@@ -1154,6 +1192,33 @@ function setStep(i,state){
 function resetFlow(){for(let i=0;i<6;i++){const e=document.getElementById('fs'+i);if(e)e.className='fs';}for(let i=0;i<5;i++){const a=document.getElementById('fa'+i);if(a)a.className='fa';}}
 function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
 
+// Download image as JPG
+function downloadImage(src, filename){
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = function(){
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 1024;
+    canvas.height = img.naturalHeight || 1024;
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#0a0a18';
+    c.fillRect(0,0,canvas.width,canvas.height);
+    c.drawImage(img,0,0);
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = canvas.toDataURL('image/jpeg', 0.95);
+    link.click();
+  };
+  img.onerror = function(){
+    // For base64 images, download directly
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = src;
+    link.click();
+  };
+  img.src = src;
+}
+
 // ── RESULT RENDERING ──
 function showResult(html){
   document.getElementById('result-body').innerHTML=html;
@@ -1237,7 +1302,23 @@ Write only the image prompt, nothing else. Make it vivid and specific like a pro
         imgPrompt = `Professional fantasy football league logo for "${teamName}". Bold team name text, ${colors} color scheme, shield emblem, fierce mascot, dramatic lighting, premium sports branding, highly detailed`;
       }
       const aiUrl = await generateImage(imgPrompt);
-      if(aiUrl){ logoDataUrl = aiUrl; logoIsAI = true; }
+      if(aiUrl){
+        logoDataUrl = aiUrl; logoIsAI = true;
+        // Extract colors from the image prompt Claude wrote
+        try {
+          const colorJson = await callClaude(
+            'Extract the two most dominant colors from a logo description and return ONLY valid JSON.',
+            `From this logo prompt: "${imgPrompt.slice(0,200)}"
+Return ONLY this JSON with the two most prominent hex colors:
+{"primary":"#HEXCODE","secondary":"#HEXCODE"}
+Pick colors that match what would actually be in the image. No explanation.`
+          );
+          const extractedColors = JSON.parse(colorJson.replace(/```json|```/g,'').trim());
+          if(extractedColors.primary) pc = extractedColors.primary;
+          if(extractedColors.secondary) sc = extractedColors.secondary;
+          console.log('✅ Extracted logo colors:', pc, sc);
+        } catch(ce){ console.warn('Color extraction failed:', ce.message); }
+      }
     }catch(e){ console.warn('Image gen failed, using canvas fallback:', e.message); }
   }
   return `
@@ -1261,25 +1342,84 @@ Write only the image prompt, nothing else. Make it vivid and specific like a pro
         <div style="font-size:9px;color:#4a4a7a;letter-spacing:.1em;margin-bottom:6px;">DELIVERABLES INCLUDED</div>
         <div style="font-size:10px;color:#c4b5fd;line-height:2;">✓ Primary logo (PNG, SVG ready) &nbsp; ✓ Color palette &nbsp; ✓ Trophy concept &nbsp; ✓ Draft board header &nbsp; ✓ Social media banner template</div>
       </div>
-      <div style="font-size:9px;color:#3a3a6a;font-style:italic;">"Oh geez, I really nailed it this time Rick! The ${teamName} brand is complete!" — Morty</div>
+      <div style="margin-top:12px;text-align:center;">
+        <button onclick="downloadImage('${logoDataUrl}','${teamName.replace(/[^a-z0-9]/gi,'-').toLowerCase()}-logo.jpg')"
+          style="background:#7c3aed;border:none;color:#fff;font-size:11px;padding:8px 20px;border-radius:20px;cursor:pointer;font-weight:600;">
+          ⬇ Download Logo (JPG)
+        </button>
+      </div>
+      <div style="font-size:9px;color:#3a3a6a;font-style:italic;margin-top:10px;">"Oh geez, I really nailed it this time Rick! The ${teamName} brand is complete!" — Morty</div>
     </div>`;
 }
 
 async function buildCardHTML(prompt){
-  const players=[
-    {name:'MAHOMES',team:'KC',pos:'QB',ovr:99,col:'#e31837',accent:'#ffd700'},
-    {name:'LAMAR',team:'BAL',pos:'QB',ovr:98,col:'#241773',accent:'#9e7c0c'},
-    {name:'TYREEK',team:'MIA',pos:'WR',ovr:95,col:'#008e97',accent:'#fc4c02'},
-    {name:'JUSTIN J.',team:'LAC',pos:'WR',ovr:94,col:'#0080c6',accent:'#ffc20e'},
-  ];
-  const card=players[Math.floor(Math.random()*players.length)];
-  const styles=['Prizm Holo','Gold Refractor','Topps Chrome','Bowman 1st'];
-  const style=styles[Math.floor(Math.random()*styles.length)];
-  // Try AI image for card too
+  // Extract player name from prompt
+  const pl = prompt.toLowerCase();
+  const playerMap = {
+    'mahomes': {name:'MAHOMES',fullName:'Patrick Mahomes',team:'KC',pos:'QB',ovr:99,col:'#e31837',accent:'#ffd700'},
+    'lamar': {name:'LAMAR',fullName:'Lamar Jackson',team:'BAL',pos:'QB',ovr:98,col:'#241773',accent:'#9e7c0c'},
+    'jackson': {name:'LAMAR',fullName:'Lamar Jackson',team:'BAL',pos:'QB',ovr:98,col:'#241773',accent:'#9e7c0c'},
+    'burrow': {name:'BURROW',fullName:'Joe Burrow',team:'CIN',pos:'QB',ovr:97,col:'#fb4f14',accent:'#000000'},
+    'allen': {name:'ALLEN',fullName:'Josh Allen',team:'BUF',pos:'QB',ovr:98,col:'#00338d',accent:'#c60c30'},
+    'hurts': {name:'HURTS',fullName:'Jalen Hurts',team:'PHI',pos:'QB',ovr:96,col:'#004c54',accent:'#a5acaf'},
+    'stroud': {name:'STROUD',fullName:'CJ Stroud',team:'HOU',pos:'QB',ovr:92,col:'#03202f',accent:'#a71930'},
+    'purdy': {name:'PURDY',fullName:'Brock Purdy',team:'SF',pos:'QB',ovr:91,col:'#aa0000',accent:'#b3995d'},
+    'daniels': {name:'DANIELS',fullName:'Jayden Daniels',team:'WAS',pos:'QB',ovr:90,col:'#773141',accent:'#ffb612'},
+    'jefferson': {name:'JEFFERSON',fullName:'Justin Jefferson',team:'MIN',pos:'WR',ovr:99,col:'#4f2683',accent:'#ffc62f'},
+    'lamb': {name:'LAMB',fullName:"CeeDee Lamb",team:'DAL',pos:'WR',ovr:98,col:'#003594',accent:'#869397'},
+    'hill': {name:'TYREEK',fullName:'Tyreek Hill',team:'MIA',pos:'WR',ovr:95,col:'#008e97',accent:'#fc4c02'},
+    'tyreek': {name:'TYREEK',fullName:'Tyreek Hill',team:'MIA',pos:'WR',ovr:95,col:'#008e97',accent:'#fc4c02'},
+    'barkley': {name:'BARKLEY',fullName:'Saquon Barkley',team:'PHI',pos:'RB',ovr:97,col:'#004c54',accent:'#a5acaf'},
+    'gibbs': {name:'GIBBS',fullName:'Jahmyr Gibbs',team:'DET',pos:'RB',ovr:93,col:'#0076b6',accent:'#b0b7bc'},
+    'hall': {name:'HALL',fullName:'Breece Hall',team:'NYJ',pos:'RB',ovr:91,col:'#125740',accent:'#ffffff'},
+  };
+
+  // Find matching player
+  let card = null;
+  for(const [key, val] of Object.entries(playerMap)){
+    if(pl.includes(key)){ card = val; break; }
+  }
+
+  // If no match found, ask Claude to identify the player
+  if(!card){
+    try {
+      const playerJson = await callClaude(
+        'You identify NFL players from text and return JSON only.',
+        `From this text: "${prompt}" — identify the NFL player mentioned. Return ONLY valid JSON:
+{"name":"LASTNAME","fullName":"First Last","team":"TEAM_ABBR","pos":"QB","ovr":90,"col":"#HEXCOLOR","accent":"#HEXCOLOR"}
+Use real team colors. If no specific player mentioned, pick Mahomes.`
+      );
+      card = JSON.parse(playerJson.replace(/```json|```/g,'').trim());
+    } catch(e) {
+      card = {name:'MAHOMES',fullName:'Patrick Mahomes',team:'KC',pos:'QB',ovr:99,col:'#e31837',accent:'#ffd700'};
+    }
+  }
+
+  // Extract style from prompt
+  const styleMap = {
+    'prizm': 'Prizm Holo', 'holo': 'Prizm Holo', 'holographic': 'Prizm Holo',
+    'gold': 'Gold Refractor', 'refractor': 'Gold Refractor',
+    'topps': 'Topps Chrome', 'chrome': 'Topps Chrome',
+    'bowman': 'Bowman 1st', 'rookie': 'Bowman 1st', 'rc': 'Bowman 1st',
+    'select': 'Panini Select', 'mosaic': 'Panini Mosaic',
+    'optic': 'Donruss Optic', 'donruss': 'Donruss Optic',
+  };
+  let style = 'Prizm Holo';
+  for(const [key, val] of Object.entries(styleMap)){
+    if(pl.includes(key)){ style = val; break; }
+  }
+
+  // Extract any custom text requested
+  const customTextMatch = prompt.match(/(?:phrase|text|saying|that says|including|with the (?:text|phrase|words?))\s+["']?([^"'.]+?)["']?(?:\.|,|$)/i);
+  const customText = customTextMatch ? customTextMatch[1].trim() : null;
+  // Generate AI card image with correct player and custom text
   let cardImageHTML = `<div style="font-size:64px;margin:20px 0;">🏈</div>`;
   if(PROXY_URL && PROXY_URL.includes('workers.dev')){
     try{
-      const cardImg = await generateImage(`Professional trading card art for ${card.name} NFL player. ${card.col} team colors. Sports card illustration, detailed, high quality, no text`);
+      const playerFullName = card.fullName || card.name;
+      const customTextStr = customText ? `. Include the text "${customText}" prominently on the card.` : '';
+      const cardImgPrompt = `Professional ${style} fantasy trading card featuring ${playerFullName}, NFL ${card.pos} for the ${card.team}. Dynamic action pose, ${card.col} and ${card.accent} team colors, holographic foil effect, dramatic stadium lighting, photorealistic sports card art style.${customTextStr} High quality, detailed illustration.`;
+      const cardImg = await generateImage(cardImgPrompt);
       if(cardImg) cardImageHTML = `<img src="${cardImg}" style="width:120px;height:120px;border-radius:8px;object-fit:cover;display:block;margin:10px auto;"/>`;
     }catch(e){ console.warn('Card image failed:', e.message); }
   }
